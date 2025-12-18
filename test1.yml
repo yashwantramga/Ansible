@@ -1,0 +1,65 @@
+---
+- name: NetApp Network Port Down Check (Inbuilt Values)
+  hosts: netapp
+  gather_facts: no
+  connection: ssh
+
+  vars:
+    ticket_port: "2/10"
+    node_name: node1
+    wait_minutes: 15
+    port_map:
+      "2/10": e2j
+      "1/1": e0a
+    port_name: "{{ port_map[ticket_port] }}"
+
+  tasks:
+    - name: First check - NetApp port status
+      ansible.builtin.raw: "network port show -node {{ node_name }} -port {{ port_name }}"
+      register: port_status_initial
+
+    - name: Show initial command result
+      debug:
+        var: port_status_initial
+
+    - name: Port is UP
+      debug:
+        msg: "Port {{ ticket_port }} ({{ port_name }}) is UP. No action required."
+      when:
+        - (port_status_initial.stdout | default('') | lower) is search('up')
+          or ((port_status_initial.stdout_lines | default([]) | join(' ') | lower) is search('up'))
+
+    - name: Wait if port is DOWN
+      pause:
+        minutes: "{{ wait_minutes }}"
+      when:
+        - (port_status_initial.stdout | default('') | lower) is search('down')
+          or ((port_status_initial.stdout_lines | default([]) | join(' ') | lower) is search('down'))
+
+    - name: Recheck port status after wait
+      ansible.builtin.raw: "network port show -node {{ node_name }} -port {{ port_name }}"
+      register: port_status_recheck
+      when:
+        - (port_status_initial.stdout | default('') | lower) is search('down')
+          or ((port_status_initial.stdout_lines | default([]) | join(' ') | lower) is search('down'))
+
+    - name: Show recheck command result
+      debug:
+        var: port_status_recheck
+      when: port_status_recheck is defined
+
+    - name: Port recovered after wait
+      debug:
+        msg: "Port {{ ticket_port }} ({{ port_name }}) recovered after {{ wait_minutes }} minutes."
+      when:
+        - port_status_recheck is defined
+        - (port_status_recheck.stdout | default('') | lower) is search('up')
+          or ((port_status_recheck.stdout_lines | default([]) | join(' ') | lower) is search('up'))
+
+    - name: Port still DOWN - manual intervention required
+      fail:
+        msg: "Port {{ ticket_port }} ({{ port_name }}) is still DOWN after {{ wait_minutes }} minutes. Manual intervention required."
+      when:
+        - port_status_recheck is defined
+        - (port_status_recheck.stdout | default('') | lower) is search('down')
+          or ((port_status_recheck.stdout_lines | default([]) | join(' ') | lower) is search('down'))
